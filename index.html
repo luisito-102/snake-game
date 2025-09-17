@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Viborita (Snake)</title>
+<style>
+  :root { --bg:#0f172a; --grid:#1e293b; --snake:#22c55e; --head:#16a34a; --food:#e11d48; --text:#e2e8f0; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial}
+  header{padding:12px 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #0b1220}
+  h1{font-size:16px;margin:0;opacity:.9}
+  .stats{display:flex;gap:12px;font-size:14px}
+  .wrap{max-width:560px;margin:24px auto;padding:0 12px}
+  canvas{width:100%;aspect-ratio:1;border-radius:12px;background:linear-gradient(180deg,#0b1220,#0a1020)}
+  .controls{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+  button{background:#334155;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer}
+  button:hover{filter:brightness(1.05)}
+  .hint{opacity:.8;font-size:13px;margin-top:6px}
+  .grid{position:relative}
+  .mobile-pad{display:none; margin-top:12px; gap:8px; justify-content:center}
+  .mobile-pad button{width:64px;height:48px}
+  @media (max-width:600px){ .mobile-pad{display:flex} }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Viborita (Snake)</h1>
+    <div class="stats">
+      <div>🍎 <span id="score">0</span></div>
+      <div>🏁 Récord: <span id="best">0</span></div>
+      <div>⚡ Vel.: <span id="speed">1</span></div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="grid">
+      <canvas id="board" width="480" height="480" aria-label="Tablero del juego"></canvas>
+    </div>
+    <div class="controls">
+      <button id="btnStart">Iniciar / Reiniciar</button>
+      <button id="btnPause">Pausar / Seguir</button>
+      <button id="btnSlow">− Velocidad</button>
+      <button id="btnFast">+ Velocidad</button>
+    </div>
+    <div class="mobile-pad">
+      <button data-dir="ArrowUp">↑</button>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button data-dir="ArrowLeft">←</button>
+        <button data-dir="ArrowRight">→</button>
+      </div>
+      <button data-dir="ArrowDown">↓</button>
+    </div>
+    <div class="hint">Usa flechas (o WASD). P: pausar. Come 🍎 para crecer. Evita chocar contigo o bordes.</div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const speedEl = document.getElementById('speed');
+
+  const btnStart = document.getElementById('btnStart');
+  const btnPause = document.getElementById('btnPause');
+  const btnSlow  = document.getElementById('btnSlow');
+  const btnFast  = document.getElementById('btnFast');
+  const pad = document.querySelector('.mobile-pad');
+
+  // Config
+  const COLS = 24; // cuadrícula 24x24
+  const ROWS = 24;
+  const cell = canvas.width / COLS;
+
+  let snake, dir, nextDir, food, running, paused, score, bestScore, tickMs, timer, level;
+
+  function reset() {
+    const startX = Math.floor(COLS/2);
+    const startY = Math.floor(ROWS/2);
+    snake = [
+      {x:startX, y:startY},
+      {x:startX-1, y:startY},
+      {x:startX-2, y:startY}
+    ];
+    dir = {x:1, y:0};
+    nextDir = {...dir};
+    score = 0;
+    level = 1;
+    tickMs = 140; // inicia cómodo
+    running = false;
+    paused = false;
+    food = spawnFood();
+    updateHUD();
+    draw();
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    speedEl.textContent = level;
+    bestEl.textContent = bestScore ?? 0;
+  }
+
+  function spawnFood() {
+    while (true) {
+      const fx = Math.floor(Math.random()*COLS);
+      const fy = Math.floor(Math.random()*ROWS);
+      if (!snake.some(s => s.x===fx && s.y===fy)) return {x:fx,y:fy};
+    }
+  }
+
+  function drawGrid() {
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    for (let i=1;i<COLS;i++){
+      ctx.beginPath(); ctx.moveTo(i*cell,0); ctx.lineTo(i*cell,canvas.height); ctx.stroke();
+    }
+    for (let j=1;j<ROWS;j++){
+      ctx.beginPath(); ctx.moveTo(0,j*cell); ctx.lineTo(canvas.width,j*cell); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSnake() {
+    // cuerpo
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--snake').trim();
+    for (let i=1;i<snake.length;i++){
+      const s = snake[i];
+      roundRectFill(s.x*cell+2, s.y*cell+2, cell-4, cell-4, 6);
+    }
+    // cabeza
+    const h = snake[0];
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--head').trim();
+    roundRectFill(h.x*cell+1.5, h.y*cell+1.5, cell-3, cell-3, 8);
+  }
+
+  function drawFood() {
+    const f = food;
+    const r = Math.min(cell*0.35, 10);
+    const cx = f.x*cell + cell/2;
+    const cy = f.y*cell + cell/2;
+    ctx.save();
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--food').trim();
+    ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+    // tallo
+    ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy-r); ctx.lineTo(cx+6, cy-r-8); ctx.stroke();
+    ctx.restore();
+  }
+
+  function roundRectFill(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function draw() {
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    drawGrid();
+    drawFood();
+    drawSnake();
+  }
+
+  function step() {
+    if (!running || paused) return;
+    // aplicar dirección siguiente (evita giro doble en un tick)
+    dir = nextDir;
+
+    // nueva cabeza
+    const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+
+    // colisiones pared
+    if (head.x<0 || head.x>=COLS || head.y<0 || head.y>=ROWS){
+      gameOver(); return;
+    }
+    // colisión consigo mismo
+    if (snake.some((s,i)=> i>0 && s.x===head.x && s.y===head.y)){
+      gameOver(); return;
+    }
+
+    // mover
+    snake.unshift(head);
+
+    // comer
+    if (head.x===food.x && head.y===food.y){
+      score++;
+      // subir nivel cada 4 comidas
+      if (score % 4 === 0 && tickMs > 60) {
+        tickMs -= 12;
+        level++;
+        restartLoop();
+      }
+      food = spawnFood();
+      bestScore = Math.max(bestScore||0, score);
+      saveBest();
+      updateHUD();
+    } else {
+      snake.pop(); // si no come, acorta cola
+    }
+
+    draw();
+  }
+
+  function start() {
+    if (running){ // reiniciar
+      reset();
+    }
+    running = true;
+    paused = false;
+    restartLoop();
+  }
+
+  function restartLoop() {
+    if (timer) clearInterval(timer);
+    timer = setInterval(step, tickMs);
+  }
+
+  function pauseToggle() {
+    if (!running) return;
+    paused = !paused;
+  }
+
+  function gameOver() {
+    running = false;
+    if (timer) clearInterval(timer);
+    draw();
+    // cartel sencillo
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, canvas.height/2-40, canvas.width, 80);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 24px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('¡Juego terminado!  Click en "Iniciar" para reiniciar', canvas.width/2, canvas.height/2+8);
+    ctx.restore();
+  }
+
+  function setDir(key){
+    const map = {
+      'ArrowUp':  {x:0,y:-1},
+      'ArrowDown':{x:0,y:1},
+      'ArrowLeft':{x:-1,y:0},
+      'ArrowRight':{x:1,y:0},
+      'w':{x:0,y:-1},'W':{x:0,y:-1},
+      's':{x:0,y:1}, 'S':{x:0,y:1},
+      'a':{x:-1,y:0},'A':{x:-1,y:0},
+      'd':{x:1,y:0}, 'D':{x:1,y:0}
+    };
+    const nd = map[key];
+    if (!nd) return;
+
+    // impedir reversa directa
+    if (nd.x === -dir.x && nd.y === -dir.y) return;
+    nextDir = nd;
+  }
+
+  // persistencia del récord
+  function loadBest(){
+    try { bestScore = parseInt(localStorage.getItem('snake_best')||'0',10); }
+    catch { bestScore = 0; }
+  }
+  function saveBest(){
+    try { localStorage.setItem('snake_best', String(bestScore)); }
+    catch {}
+  }
+
+  // Eventos
+  window.addEventListener('keydown', (e)=>{
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d','W','A','S','D'].includes(e.key)){
+      e.preventDefault();
+      setDir(e.key);
+    } else if (e.key==='p' || e.key==='P'){
+      pauseToggle();
+    } else if (e.key==='+'){
+      tickMs = Math.max(40, tickMs-8); restartLoop();
+    } else if (e.key==='-'){
+      tickMs = Math.min(260, tickMs+8); restartLoop();
+    }
+  });
+
+  pad.addEventListener('click', (e)=>{
+    const btn = e.target.closest('button[data-dir]');
+    if (!btn) return;
+    setDir(btn.dataset.dir);
+  });
+
+  btnStart.addEventListener('click', start);
+  btnPause.addEventListener('click', pauseToggle);
+  btnSlow.addEventListener('click', ()=>{ tickMs = Math.min(260, tickMs+12); restartLoop(); });
+  btnFast.addEventListener('click', ()=>{ tickMs = Math.max(40, tickMs-12); restartLoop(); });
+
+  // Ajuste para alta densidad
+  function fixDPI(){
+    const dpr = window.devicePixelRatio || 1;
+    const size = Math.min(window.innerWidth-24, 560);
+    const px = Math.max(320, size);
+    canvas.style.width = px+'px';
+    canvas.style.height = px+'px';
+    canvas.width = Math.round(px*dpr);
+    canvas.height = Math.round(px*dpr);
+  }
+  window.addEventListener('resize', ()=>{
+    fixDPI();
+    // recalcular tamaño de celda manteniendo COLS/ROWS
+    const minSide = Math.min(canvas.width, canvas.height);
+    // redibujar con nueva escala visual (lógica queda igual)
+  });
+
+  // Inicializa
+  loadBest();
+  fixDPI();
+  // Recalcular tamaño de celda según canvas actual
+  // (mantenemos un canvas base de 480px para la lógica; escala visual ya ajustada)
+  // Para lógica usamos grid absoluta basada en COLS/ROWS, no dependemos del cell recalculado dinámico.
+  // Así evitamos desfases.
+  // Pero actualizamos "cell" visual si cambió tamaño:
+  Object.defineProperty(window, 'cell', {get(){ return canvas.width / COLS; }});
+  updateHUD();
+  reset();
+})();
+</script>
+</body>
+</html>
